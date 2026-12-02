@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3AES Visualizer</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5d6678;
+    --line: #d7dbe3; --enc: #1f6feb; --dec: #d9480f; --accent: #0b7a53;
+    --hl: #ffe27a; --hl-text: #3b2f00; --cell: #eef1f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151c; --panel: #1b202b; --text: #e6e9f0; --muted: #98a1b3;
+      --line: #2e3544; --enc: #5aa2ff; --dec: #ff9457; --accent: #4cc99a;
+      --hl: #7a5f00; --hl-text: #fff1b8; --cell: #262d3b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 1000px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  p.lead { color: var(--muted); margin: 0 0 16px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 6px 0 2px; }
+  input[type=text], select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: 13px ui-monospace, Menlo, Consolas, monospace; }
+  input.bad { border-color: #d92d20; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+  button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--cell); color: var(--text); font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+
+  /* pipeline */
+  .pipe { display: flex; align-items: stretch; gap: 6px; flex-wrap: wrap; }
+  .node { flex: 1 1 120px; min-width: 120px; border: 2px solid var(--line); border-radius: 8px; padding: 8px; background: var(--bg); cursor: pointer; text-align: center; }
+  .node .t { font-weight: 600; }
+  .node .v { font-size: 11px; word-break: break-all; color: var(--muted); margin-top: 4px; }
+  .node.enc { border-color: var(--enc); } .node.enc .t { color: var(--enc); }
+  .node.dec { border-color: var(--dec); } .node.dec .t { color: var(--dec); }
+  .node.active { box-shadow: 0 0 0 3px var(--hl); }
+  .arrow { align-self: center; color: var(--muted); font-size: 18px; }
+
+  /* state view */
+  .view { display: flex; gap: 18px; align-items: center; justify-content: center; flex-wrap: wrap; padding: 6px 0; }
+  .col { text-align: center; }
+  .col .cap { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  table.state { border-collapse: separate; border-spacing: 3px; }
+  table.state td { width: 44px; height: 38px; text-align: center; background: var(--cell); border-radius: 5px; font: 14px ui-monospace, Menlo, Consolas, monospace; }
+  table.state td.chg { background: var(--hl); color: var(--hl-text); font-weight: 700; }
+  .op { font-size: 13px; color: var(--muted); text-align: center; max-width: 150px; }
+  .op b { display: block; font-size: 16px; color: var(--text); }
+  #explain { margin-top: 8px; }
+  .meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .meta b { color: var(--text); }
+  input[type=range] { width: 100%; }
+  .bar { height: 6px; background: var(--cell); border-radius: 3px; overflow: hidden; margin: 6px 0; }
+  .bar div { height: 100%; background: var(--accent); }
+  details summary { cursor: pointer; font-weight: 600; }
+  ol#steps { margin: 8px 0 0; padding-left: 22px; max-height: 220px; overflow: auto; font-size: 13px; }
+  ol#steps li { cursor: pointer; padding: 1px 4px; border-radius: 4px; }
+  ol#steps li.cur { background: var(--hl); color: var(--hl-text); }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); }
+  .ok { color: var(--accent); } .fail { color: #d92d20; }
+  footer { font-size: 13px; color: var(--muted); }
+  footer a { color: var(--enc); }
+</style>
+</head>
+<body>
+<main>
+  <h1>3AES Visualizer</h1>
+  <p class="lead">Triple AES in the 3DES style: <span class="mono">C = E<sub>K3</sub>( D<sub>K2</sub>( E<sub>K1</sub>(P) ) )</span>.
+  Step through every round of all three stages. Educational only. Runs entirely in your browser, no libraries, no network.</p>
+
+  <section>
+    <h2>1. Inputs (AES-128, hex)</h2>
+    <label for="pt">Plaintext (32 hex chars = 16 bytes)</label>
+    <input type="text" id="pt" spellcheck="false">
+    <div class="grid2">
+      <div><label for="k1">Key K1 (stage 1, encrypt)</label><input type="text" id="k1" spellcheck="false"></div>
+      <div><label for="k2">Key K2 (stage 2, decrypt)</label><input type="text" id="k2" spellcheck="false"></div>
+      <div><label for="k3">Key K3 (stage 3, encrypt)</label><input type="text" id="k3" spellcheck="false"></div>
+      <div><label for="opt">Keying option</label>
+        <select id="opt">
+          <option value="1">Option 1: three independent keys</option>
+          <option value="2">Option 2: K3 = K1 (two-key)</option>
+          <option value="3">Option 3: K1 = K2 = K3 (equals plain AES)</option>
+        </select></div>
+    </div>
+    <div class="row">
+      <button class="primary" id="run">Run</button>
+      <button id="rand">Random keys</button>
+      <button id="fips">FIPS 197 example</button>
+      <span id="msg" class="mono" style="font-size:12px"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. The three stages (click one to jump to it)</h2>
+    <div class="pipe" id="pipe"></div>
+  </section>
+
+  <section>
+    <h2>3. Inside the current step</h2>
+    <div class="meta">
+      <span>Stage: <b id="m-stage"></b></span>
+      <span>Round: <b id="m-round"></b></span>
+      <span>Step: <b id="m-step"></b></span>
+    </div>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="view">
+      <div class="col"><div class="cap">State before</div><table class="state" id="before"></table></div>
+      <div class="op"><b id="opname"></b><span id="opsub"></span></div>
+      <div class="col" id="rkcol" style="display:none"><div class="cap">Round key</div><table class="state" id="rk"></table></div>
+      <div class="col"><div class="cap">State after</div><table class="state" id="after"></table></div>
+    </div>
+    <p id="explain"></p>
+    <input type="range" id="slider" min="0" value="0" aria-label="step">
+    <div class="row">
+      <button id="first">&#9198; Start</button>
+      <button id="prev">&#9664; Back</button>
+      <button id="play">&#9654; Play</button>
+      <button id="next">Next &#9654;</button>
+      <button id="nextstage">Next stage &#9197;</button>
+      <label style="display:inline;margin:0">Speed <input type="range" id="speed" min="1" max="10" value="5" style="width:110px"></label>
+    </div>
+  </section>
+
+  <section>
+    <details>
+      <summary>All steps</summary>
+      <ol id="steps"></ol>
+    </details>
+  </section>
+
+  <section>
+    <h2>Result</h2>
+    <p class="mono" style="margin:0">Ciphertext: <b id="out"></b></p>
+    <p class="mono" style="margin:6px 0 0">Decrypt check: <span id="chk"></span></p>
+    <p style="margin:10px 0 0"><span class="badge" id="selftest"></span></p>
+  </section>
+
+  <footer>
+    Reference: NIST FIPS 197-upd1 (AES), NIST SP 800-67 Rev. 2 (TDEA, the 3DES model for EDE).
+    See README.md in this repo for the full list and the security discussion.
+    Do not use this for real data.
+  </footer>
+</main>
+
+<script>
+"use strict";
+/* ======================= AES core (no DOM here) ======================= */
+function gmul(a, b) {
+  let p = 0;
+  for (let i = 0; i < 8; i++) {
+    if (b & 1) p ^= a;
+    const hi = a & 0x80;
+    a = (a << 1) & 0xff;
+    if (hi) a ^= 0x1b;
+    b >>= 1;
+  }
+  return p;
+}
+const rotl8 = (x, n) => ((x << n) | (x >> (8 - n))) & 0xff;
+const SBOX = new Array(256), INV_SBOX = new Array(256);
+(function () {
+  const inv = new Array(256).fill(0);
+  for (let a = 1; a < 256; a++)
+    for (let b = 1; b < 256; b++) if (gmul(a, b) === 1) { inv[a] = b; break; }
+  for (let x = 0; x < 256; x++) {
+    const b = inv[x];
+    const s = b ^ rotl8(b, 1) ^ rotl8(b, 2) ^ rotl8(b, 3) ^ rotl8(b, 4) ^ 0x63;
+    SBOX[x] = s; INV_SBOX[s] = x;
+  }
+})();
+const MIX = [[2,3,1,1],[1,2,3,1],[1,1,2,3],[3,1,1,2]];
+const INV_MIX = [[14,11,13,9],[9,14,11,13],[13,9,14,11],[11,13,9,14]];
+
+const subBytes = s => s.map(b => SBOX[b]);
+const invSubBytes = s => s.map(b => INV_SBOX[b]);
+function shiftRows(s) {
+  const o = new Array(16);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) o[r + 4 * c] = s[r + 4 * ((c + r) % 4)];
+  return o;
+}
+function invShiftRows(s) {
+  const o = new Array(16);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) o[r + 4 * ((c + r) % 4)] = s[r + 4 * c];
+  return o;
+}
+function mixWith(s, m) {
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++)
+    for (let r = 0; r < 4; r++) {
+      let v = 0;
+      for (let k = 0; k < 4; k++) v ^= gmul(m[r][k], s[4 * c + k]);
+      o[r + 4 * c] = v;
+    }
+  return o;
+}
+const mixColumns = s => mixWith(s, MIX);
+const invMixColumns = s => mixWith(s, INV_MIX);
+const addRoundKey = (s, k) => s.map((b, i) => b ^ k[i]);
+
+function expandKey(key) {
+  const nk = key.length / 4, nr = nk + 6, w = [];
+  for (let i = 0; i < nk; i++) w.push(key.slice(4 * i, 4 * i + 4));
+  let rcon = 1;
+  for (let i = nk; i < 4 * (nr + 1); i++) {
+    let t = w[i - 1].slice();
+    if (i % nk === 0) { t = [t[1], t[2], t[3], t[0]].map(b => SBOX[b]); t[0] ^= rcon; rcon = gmul(rcon, 2); }
+    else if (nk > 6 && i % nk === 4) t = t.map(b => SBOX[b]);
+    w.push(w[i - nk].map((b, j) => b ^ t[j]));
+  }
+  const rks = [];
+  for (let r = 0; r <= nr; r++) rks.push([].concat(w[4*r], w[4*r+1], w[4*r+2], w[4*r+3]));
+  return rks;
+}
+
+/* Each step: {name, round, before, after, rk}. rk is set only for AddRoundKey. */
+function runStage(dir, block, key) {
+  const rks = expandKey(key), nr = rks.length - 1, steps = [];
+  let s = block.slice();
+  const push = (name, round, fn, rk) => {
+    const after = fn(s, rk);
+    steps.push({ name, round, before: s, after, rk: rk || null });
+    s = after;
+  };
+  if (dir === "enc") {
+    steps.push({ name: "Input", round: 0, before: s, after: s, rk: null });
+    push("AddRoundKey", 0, addRoundKey, rks[0]);
+    for (let r = 1; r < nr; r++) {
+      push("SubBytes", r, subBytes); push("ShiftRows", r, shiftRows);
+      push("MixColumns", r, mixColumns); push("AddRoundKey", r, addRoundKey, rks[r]);
+    }
+    push("SubBytes", nr, subBytes); push("ShiftRows", nr, shiftRows);
+    push("AddRoundKey", nr, addRoundKey, rks[nr]);
+  } else {
+    steps.push({ name: "Input", round: nr, before: s, after: s, rk: null });
+    push("AddRoundKey", nr, addRoundKey, rks[nr]);
+    for (let r = nr - 1; r >= 1; r--) {
+      push("InvShiftRows", r, invShiftRows); push("InvSubBytes", r, invSubBytes);
+      push("AddRoundKey", r, addRoundKey, rks[r]); push("InvMixColumns", r, invMixColumns);
+    }
+    push("InvShiftRows", 0, invShiftRows); push("InvSubBytes", 0, invSubBytes);
+    push("AddRoundKey", 0, addRoundKey, rks[0]);
+  }
+  return { steps, output: s, rounds: nr };
+}
+
+/* 3AES: stage 1 encrypt K1, stage 2 decrypt K2, stage 3 encrypt K3. */
+function run3AES(pt, k1, k2, k3) {
+  const s1 = runStage("enc", pt, k1);
+  const s2 = runStage("dec", s1.output, k2);
+  const s3 = runStage("enc", s2.output, k3);
+  return { stages: [s1, s2, s3], output: s3.output };
+}
+function decrypt3AES(ct, k1, k2, k3) {
+  const a = runStage("dec", ct, k3).output;
+  const b = runStage("enc", a, k2).output;
+  return runStage("dec", b, k1).output;
+}
+
+const hex = bytes => bytes.map(b => b.toString(16).padStart(2, "0")).join("");
+const unhex = h => h.match(/../g).map(x => parseInt(x, 16));
+
+function selfTest() {
+  const key = unhex("000102030405060708090a0b0c0d0e0f");
+  const pt = unhex("00112233445566778899aabbccddeeff");
+  const ok1 = hex(runStage("enc", pt, key).output) === "69c4e0d86a7b0430d8cdb78070b4c55a";
+  const ok2 = hex(runStage("dec", unhex("69c4e0d86a7b0430d8cdb78070b4c55a"), key).output) === hex(pt);
+  const ok3 = hex(run3AES(pt, key, key, key).output) === "69c4e0d86a7b0430d8cdb78070b4c55a";
+  return ok1 && ok2 && ok3;
+}
+
+/* ======================= UI (browser only) ======================= */
+const EXPLAIN = {
+  "Input": "The 16 input bytes fill a 4x4 grid column by column. Byte 0 is top left, byte 1 is below it, byte 4 starts the second column.",
+  "SubBytes": "Every byte is replaced using the S-box: take its multiplicative inverse in GF(2^8), then apply a fixed affine transform. This is the only non-linear step. It makes the cipher resist linear and differential attacks.",
+  "ShiftRows": "Row 0 stays, row 1 rotates left by 1, row 2 by 2, row 3 by 3. This spreads each column's bytes across all four columns for the next MixColumns.",
+  "MixColumns": "Each column is multiplied by a fixed matrix over GF(2^8). Every output byte depends on all four input bytes of its column. With ShiftRows this gives diffusion. The last round skips this step.",
+  "AddRoundKey": "The state is XORed with this round's 16-byte key from the key schedule. This is the only step that uses the secret key.",
+  "InvShiftRows": "Undoes ShiftRows: row 1 rotates right by 1, row 2 by 2, row 3 by 3.",
+  "InvSubBytes": "Undoes SubBytes using the inverse S-box table.",
+  "InvMixColumns": "Undoes MixColumns using the inverse matrix (14, 11, 13, 9).",
+};
+const STAGE_INFO = [
+  { title: "E(K1)", sub: "Encrypt with K1", cls: "enc" },
+  { title: "D(K2)", sub: "Decrypt with K2", cls: "dec" },
+  { title: "E(K3)", sub: "Encrypt with K3", cls: "enc" },
+];
+
+if (typeof document !== "undefined") {
+  const $ = id => document.getElementById(id);
+  let flat = [];           // every step with stage info
+  let stageStart = [0, 0, 0];
+  let result = null, idx = 0, timer = null, inputs = null;
+
+  function validHex(s) { return /^[0-9a-fA-F]{32}$/.test(s); }
+
+  function randHex() {
+    const a = new Uint8Array(16); crypto.getRandomValues(a);
+    return Array.from(a, b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function applyOption() {
+    const o = $("opt").value;
+    if (o === "2") $("k3").value = $("k1").value;
+    if (o === "3") { $("k2").value = $("k1").value; $("k3").value = $("k1").value; }
+    $("k2").disabled = o === "3";
+    $("k3").disabled = o !== "1";
+  }
+
+  function run() {
+    applyOption();
+    const ids = ["pt", "k1", "k2", "k3"];
+    let ok = true;
+    ids.forEach(id => {
+      const good = validHex($(id).value.trim());
+      $(id).classList.toggle("bad", !good);
+      ok = ok && good;
+    });
+    $("msg").textContent = ok ? "" : "Each field needs exactly 32 hex characters.";
+    if (!ok) return;
+    stop();
+    const [pt, k1, k2, k3] = ids.map(id => unhex($(id).value.trim().toLowerCase()));
+    result = run3AES(pt, k1, k2, k3);
+    inputs = { pt, k1, k2, k3 };
+    flat = []; stageStart = [];
+    result.stages.forEach((st, si) => {
+      stageStart.push(flat.length);
+      st.steps.forEach(s => flat.push(Object.assign({ stage: si, rounds: st.rounds }, s)));
+    });
+    $("slider").max = flat.length - 1;
+    $("out").textContent = hex(result.output);
+    const back = decrypt3AES(result.output, k1, k2, k3);
+    const same = hex(back) === hex(pt);
+    $("chk").textContent = same ? "decrypts back to the plaintext" : "MISMATCH";
+    $("chk").className = same ? "ok" : "fail";
+    buildPipe(); buildList();
+    idx = 0; render();
+  }
+
+  function buildPipe() {
+    const p = $("pipe");
+    p.innerHTML = "";
+    const mk = (t, v, cls, onclick, id) => {
+      const d = document.createElement("div");
+      d.className = "node " + (cls || ""); d.id = id;
+      d.innerHTML = '<div class="t"></div><div class="v mono"></div>';
+      d.children[0].textContent = t; d.children[1].textContent = v;
+      d.onclick = onclick; return d;
+    };
+    const arrow = () => { const a = document.createElement("div"); a.className = "arrow"; a.textContent = "→"; return a; };
+    const mid = i => hex(result.stages[i].output);
+    p.appendChild(mk("Plaintext P", hex(inputs.pt), "", () => go(0), "n-in"));
+    STAGE_INFO.forEach((s, i) => {
+      p.appendChild(arrow());
+      p.appendChild(mk(s.title, mid(i), s.cls, () => go(stageStart[i]), "n-" + i));
+    });
+  }
+
+  function buildList() {
+    const ol = $("steps");
+    ol.innerHTML = "";
+    flat.forEach((s, i) => {
+      const li = document.createElement("li");
+      li.textContent = STAGE_INFO[s.stage].title + ", round " + s.round + ": " + s.name;
+      li.onclick = () => go(i);
+      ol.appendChild(li);
+    });
+  }
+
+  function fill(table, bytes, ref) {
+    table.innerHTML = "";
+    for (let r = 0; r < 4; r++) {
+      const tr = document.createElement("tr");
+      for (let c = 0; c < 4; c++) {
+        const td = document.createElement("td");
+        const v = bytes[r + 4 * c];
+        td.textContent = v.toString(16).padStart(2, "0");
+        if (ref && ref[r + 4 * c] !== v) td.className = "chg";
+        tr.appendChild(td);
+      }
+      table.appendChild(tr);
+    }
+  }
+
+  function render() {
+    if (!flat.length) return;
+    const s = flat[idx];
+    $("m-stage").textContent = (s.stage + 1) + " of 3: " + STAGE_INFO[s.stage].sub;
+    $("m-round").textContent = s.round + " (of 0 to " + s.rounds + ")";
+    $("m-step").textContent = (idx + 1) + " / " + flat.length;
+    $("bar").style.width = ((idx + 1) / flat.length * 100) + "%";
+    fill($("before"), s.before, null);
+    fill($("after"), s.after, s.before);
+    $("opname").textContent = s.name;
+    $("opsub").textContent = s.name === "Input" ? "" : "applied to the state";
+    $("rkcol").style.display = s.rk ? "" : "none";
+    if (s.rk) fill($("rk"), s.rk, null);
+    let text = EXPLAIN[s.name];
+    if (s.name === "Input") {
+      text = s.stage === 0 ? EXPLAIN["Input"] + " This is the plaintext."
+        : "Stage input: the output of the previous stage becomes the input here. " + EXPLAIN["Input"];
+    }
+    if (s.stage === 1 && s.name === "Input")
+      text += " Stage 2 runs AES in the decrypt direction with K2. Using Decrypt in the middle is the 3DES trick: when K1 = K2 it cancels stage 1.";
+    $("explain").textContent = text + " Highlighted cells changed in this step.";
+    $("slider").value = idx;
+    document.querySelectorAll(".node").forEach(n => n.classList.remove("active"));
+    const node = $("n-" + s.stage); if (node) node.classList.add("active");
+    const lis = $("steps").children;
+    for (let i = 0; i < lis.length; i++) lis[i].classList.toggle("cur", i === idx);
+  }
+
+  function go(i) { idx = Math.max(0, Math.min(flat.length - 1, i)); render(); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; $("play").innerHTML = "&#9654; Play"; } }
+  function play() {
+    if (timer) { stop(); return; }
+    if (idx >= flat.length - 1) idx = 0;
+    $("play").innerHTML = "&#10074;&#10074; Pause";
+    const delay = 1100 - $("speed").value * 100;
+    timer = setInterval(() => { if (idx >= flat.length - 1) stop(); else go(idx + 1); }, delay);
+  }
+
+  $("run").onclick = run;
+  $("rand").onclick = () => { $("pt").value = randHex(); $("k1").value = randHex(); $("k2").value = randHex(); $("k3").value = randHex(); run(); };
+  $("fips").onclick = () => {
+    $("pt").value = "00112233445566778899aabbccddeeff";
+    $("k1").value = "000102030405060708090a0b0c0d0e0f";
+    $("k2").value = "101112131415161718191a1b1c1d1e1f";
+    $("k3").value = "202122232425262728292a2b2c2d2e2f";
+    $("opt").value = "1"; run();
+  };
+  $("opt").onchange = run;
+  $("first").onclick = () => { stop(); go(0); };
+  $("prev").onclick = () => { stop(); go(idx - 1); };
+  $("next").onclick = () => { stop(); go(idx + 1); };
+  $("nextstage").onclick = () => {
+    stop();
+    const next = stageStart.find(s => s > idx);
+    go(next === undefined ? flat.length - 1 : next);
+  };
+  $("play").onclick = play;
+  $("speed").oninput = () => { if (timer) { stop(); play(); } };
+  $("slider").oninput = e => { stop(); go(+e.target.value); };
+  document.addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT" && e.target.type === "text") return;
+    if (e.key === "ArrowRight") { stop(); go(idx + 1); }
+    if (e.key === "ArrowLeft") { stop(); go(idx - 1); }
+  });
+
+  const good = selfTest();
+  $("selftest").textContent = good ? "Self-test passed: matches FIPS 197 vector" : "Self-test FAILED";
+  $("selftest").className = "badge " + (good ? "ok" : "fail");
+  $("fips").click();
+}
+</script>
+</body>
+</html>
